@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Study Planner</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..700&family=Inter:wght@400;500;600&display=swap');
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .ff-display { font-family: 'Fraunces', serif; }
+  .ff-body { font-family: 'Inter', sans-serif; }
+  input, select { font-family: 'Inter', sans-serif; }
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-thumb { background: #3A4A41; border-radius: 3px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  .fade-in { animation: fadeIn 0.5s ease forwards; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  .day-row:hover { background: #1D2A24; }
+  input:focus, select:focus, button:focus-visible { outline: 2px solid #C68A3F; outline-offset: 2px; }
+  .checkbox { width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid #5A6E62; display: flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; transition: all 0.15s; }
+  .checkbox.done { background: #C68A3F; border-color: #C68A3F; }
+  .progress-bar { height: 6px; border-radius: 3px; background: #243329; overflow: hidden; }
+  .progress-fill { height: 100%; border-radius: 3px; transition: width 0.4s ease; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo } = React;
+
+const DIFFICULTY = [
+  { label: "Easy", value: 1, color: "#6B8F71" },
+  { label: "Medium", value: 2, color: "#C68A3F" },
+  { label: "Hard", value: 3, color: "#A8453E" },
+];
+
+// --- tiny inline icon components (no external icon library needed) ---
+const Icon = ({ children, size = 16, style }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={style}>{children}</svg>
+);
+const PlusIcon = (p) => <Icon {...p}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></Icon>;
+const TrashIcon = (p) => <Icon {...p}><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></Icon>;
+const CalIcon = (p) => <Icon {...p}><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></Icon>;
+const ChevronIcon = (p) => <Icon {...p}><polyline points="9 18 15 12 9 6"/></Icon>;
+const RotateIcon = (p) => <Icon {...p}><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></Icon>;
+const CheckIcon = (p) => <Icon {...p}><polyline points="20 6 9 17 4 12"/></Icon>;
+const FlameIcon = (p) => <Icon {...p}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></Icon>;
+const ClockIcon = (p) => <Icon {...p}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></Icon>;
+
+function generateSchedule(subjects, daysLeft, hoursPerDay) {
+  const totalWeight = subjects.reduce((s, sub) => s + sub.difficulty, 0);
+  const studyDays = Math.max(daysLeft - 1, 1);
+  const totalHours = studyDays * hoursPerDay;
+  const subjectHours = subjects.map((sub) => ({
+    ...sub,
+    totalHours: Math.round((sub.difficulty / totalWeight) * totalHours * 10) / 10,
+  }));
+  const remaining = subjectHours.map((s) => ({ ...s, left: s.totalHours }));
+  const schedule = [];
+
+  for (let d = 0; d < daysLeft; d++) {
+    const isLastDay = d === daysLeft - 1;
+    const dayPlan = [];
+    if (isLastDay) {
+      const perSubject = Math.round((hoursPerDay / subjects.length) * 10) / 10;
+      subjects.forEach((sub) => {
+        dayPlan.push({ subject: sub.name, hours: perSubject, difficulty: sub.difficulty, revision: true });
+      });
+    } else {
+      let hoursLeftToday = hoursPerDay;
+      const sorted = [...remaining].filter((s) => s.left > 0).sort((a, b) => b.left - a.left);
+      const slice = sorted.length ? hoursLeftToday / Math.min(sorted.length, subjects.length) : 0;
+      sorted.slice(0, Math.max(2, Math.ceil(subjects.length / 2))).forEach((sub) => {
+        if (hoursLeftToday <= 0) return;
+        const alloc = Math.min(slice, sub.left, hoursLeftToday);
+        const rounded = Math.round(alloc * 10) / 10;
+        if (rounded > 0) {
+          dayPlan.push({ subject: sub.name, hours: rounded, difficulty: sub.difficulty, revision: false });
+          hoursLeftToday -= rounded;
+          const ref = remaining.find((r) => r.name === sub.name);
+          ref.left = Math.max(0, ref.left - rounded);
+        }
+      });
+    }
+    schedule.push({ day: d + 1, plan: dayPlan });
+  }
+  return schedule;
+}
+
+function daysUntil(dateStr) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const target = new Date(dateStr);
+  target.setHours(0, 0, 0, 0);
+  return Math.round((target - today) / 86400000);
+}
+function todayKey() { return new Date().toISOString().slice(0, 10); }
+function dateForDayNumber(startDateStr, dayNum) {
+  const d = new Date(startDateStr);
+  d.setDate(d.getDate() + (dayNum - 1));
+  return d.toISOString().slice(0, 10);
+}
+
+function StudyPlanner() {
+  const [stage, setStage] = useState("setup");
+  const [examDate, setExamDate] = useState("");
+  const [hoursPerDay, setHoursPerDay] = useState(3);
+  const [subjects, setSubjects] = useState([{ name: "", difficulty: 2 }]);
+  const [schedule, setSchedule] = useState(null);
+  const [startDate, setStartDate] = useState(null);
+  const [tasks, setTasks] = useState([]);
+  const [newTaskName, setNewTaskName] = useState("");
+  const [newTaskTime, setNewTaskTime] = useState("");
+  const [doneMap, setDoneMap] = useState({});
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("plan-state-v2");
+      if (raw) {
+        const data = JSON.parse(raw);
+        if (data.examDate) setExamDate(data.examDate);
+        if (data.hoursPerDay) setHoursPerDay(data.hoursPerDay);
+        if (data.subjects) setSubjects(data.subjects);
+        if (data.tasks) setTasks(data.tasks);
+        if (data.doneMap) setDoneMap(data.doneMap);
+        if (data.startDate) setStartDate(data.startDate);
+        if (data.schedule) { setSchedule(data.schedule); setStage("plan"); }
+      }
+    } catch (e) {}
+    setLoaded(true);
+  }, []);
+
+  const persist = (overrides = {}) => {
+    const payload = { examDate, hoursPerDay, subjects, tasks, doneMap, startDate, schedule, ...overrides };
+    try { localStorage.setItem("plan-state-v2", JSON.stringify(payload)); } catch (e) {}
+  };
+
+  const daysLeft = examDate ? daysUntil(examDate) : null;
+  const canGenerate = examDate && daysLeft > 0 && subjects.filter((s) => s.name.trim()).length > 0 && hoursPerDay > 0;
+
+  const addSubject = () => setSubjects([...subjects, { name: "", difficulty: 2 }]);
+  const removeSubject = (i) => setSubjects(subjects.filter((_, idx) => idx !== i));
+  const updateSubject = (i, field, val) => setSubjects(subjects.map((s, idx) => (idx === i ? { ...s, [field]: val } : s)));
+
+  const handleGenerate = () => {
+    const cleanSubjects = subjects.filter((s) => s.name.trim());
+    const sd = todayKey();
+    const sched = generateSchedule(cleanSubjects, daysLeft, hoursPerDay);
+    setSchedule(sched); setSubjects(cleanSubjects); setStartDate(sd); setStage("plan");
+    persist({ schedule: sched, subjects: cleanSubjects, startDate: sd });
+  };
+
+  const handleReset = () => {
+    setStage("setup"); setSchedule(null); setDoneMap({}); setTasks([]);
+    try { localStorage.removeItem("plan-state-v2"); } catch (e) {}
+  };
+
+  const addTask = () => {
+    if (!newTaskName.trim()) return;
+    const t = { id: Date.now().toString(), name: newTaskName.trim(), time: newTaskTime || "" };
+    const next = [...tasks, t];
+    setTasks(next); setNewTaskName(""); setNewTaskTime("");
+    persist({ tasks: next });
+  };
+  const removeTask = (id) => { const next = tasks.filter((t) => t.id !== id); setTasks(next); persist({ tasks: next }); };
+  const toggleDone = (key) => { const next = { ...doneMap, [key]: !doneMap[key] }; setDoneMap(next); persist({ doneMap: next }); };
+
+  const currentDayNumber = useMemo(() => {
+    if (!startDate || !schedule) return null;
+    const start = new Date(startDate); const now = new Date();
+    now.setHours(0,0,0,0); start.setHours(0,0,0,0);
+    const diff = Math.round((now - start) / 86400000) + 1;
+    return Math.min(Math.max(diff, 1), schedule.length);
+  }, [startDate, schedule]);
+
+  const todaysSubjects = useMemo(() => {
+    if (!schedule || !currentDayNumber) return [];
+    const day = schedule.find((d) => d.day === currentDayNumber);
+    return day ? day.plan : [];
+  }, [schedule, currentDayNumber]);
+
+  const todayDateKey = todayKey();
+
+  const streak = useMemo(() => {
+    if (!schedule || !startDate) return 0;
+    let count = 0;
+    for (let dayNum = currentDayNumber - 1; dayNum >= 1; dayNum--) {
+      const dk = dateForDayNumber(startDate, dayNum);
+      const day = schedule.find((d) => d.day === dayNum);
+      if (!day) break;
+      const allDone = day.plan.every((p) => doneMap[`${dk}::subj::${p.subject}`]);
+      const tasksAllDone = tasks.every((t) => doneMap[`${dk}::task::${t.id}`]);
+      if (day.plan.length > 0 && allDone && (tasks.length === 0 || tasksAllDone)) count++; else break;
+    }
+    return count;
+  }, [schedule, startDate, doneMap, tasks, currentDayNumber]);
+
+  const totalHoursBySubject = useMemo(() => {
+    if (!schedule) return {};
+    const totals = {};
+    schedule.forEach((day) => day.plan.forEach((p) => { totals[p.subject] = (totals[p.subject] || 0) + p.hours; }));
+    return totals;
+  }, [schedule]);
+
+  const completedHoursBySubject = useMemo(() => {
+    if (!schedule || !startDate) return {};
+    const totals = {};
+    schedule.forEach((day) => {
+      const dk = dateForDayNumber(startDate, day.day);
+      day.plan.forEach((p) => { if (doneMap[`${dk}::subj::${p.subject}`]) totals[p.subject] = (totals[p.subject] || 0) + p.hours; });
+    });
+    return totals;
+  }, [schedule, startDate, doneMap]);
+
+  if (!loaded) return null;
+
+  const inputStyle = { width: "100%", background: "#1D2A24", border: "1px solid #3A4A41", borderRadius: 10, padding: "12px 14px", color: "#EDE7D9", fontSize: 15 };
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#16201C", color: "#EDE7D9", fontFamily: "Georgia, serif" }}>
+      <div style={{ maxWidth: 640, margin: "0 auto", padding: "32px 20px 80px" }}>
+        <div style={{ marginBottom: 24, display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
+          <div>
+            <div className="ff-body" style={{ fontSize: 11, letterSpacing: "0.15em", color: "#8FA38F", textTransform: "uppercase", marginBottom: 6 }}>Daily Planner</div>
+            <h1 className="ff-display" style={{ fontSize: 30, fontWeight: 600, margin: 0 }}>Study Planner</h1>
+          </div>
+          {stage === "plan" && (
+            <button onClick={handleReset} className="ff-body" style={{ background: "none", border: "1px solid #3A4A41", color: "#8FA38F", borderRadius: 8, padding: "8px 12px", fontSize: 13, display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <RotateIcon size={14} /> New plan
+            </button>
+          )}
+        </div>
+
+        {stage === "setup" && (
+          <div className="fade-in">
+            <div style={{ marginBottom: 22 }}>
+              <label className="ff-body" style={{ fontSize: 13, color: "#8FA38F", display: "block", marginBottom: 8 }}>When is your exam?</label>
+              <div style={{ position: "relative" }}>
+                <CalIcon size={16} style={{ position: "absolute", left: 14, top: 14, color: "#8FA38F" }} />
+                <input type="date" value={examDate} onChange={(e) => setExamDate(e.target.value)} style={{ ...inputStyle, paddingLeft: 40 }} />
+              </div>
+              {examDate && (
+                <div className="ff-body" style={{ fontSize: 13, color: daysLeft > 0 ? "#C68A3F" : "#A8453E", marginTop: 6 }}>
+                  {daysLeft > 0 ? `${daysLeft} days from today` : "Pick a date in the future"}
+                </div>
+              )}
+            </div>
+
+            <div style={{ marginBottom: 22 }}>
+              <label className="ff-body" style={{ fontSize: 13, color: "#8FA38F", display: "block", marginBottom: 8 }}>Hours you can study per day</label>
+              <input type="number" min="1" max="16" value={hoursPerDay} onChange={(e) => setHoursPerDay(Number(e.target.value))} style={inputStyle} />
+            </div>
+
+            <div style={{ marginBottom: 22 }}>
+              <label className="ff-body" style={{ fontSize: 13, color: "#8FA38F", display: "block", marginBottom: 8 }}>Subjects — and how hard each is for you</label>
+              {subjects.map((sub, i) => (
+                <div key={i} style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+                  <input placeholder={`Subject ${i + 1}`} value={sub.name} onChange={(e) => updateSubject(i, "name", e.target.value)} style={{ ...inputStyle, flex: 1, padding: "10px 12px" }} />
+                  <select value={sub.difficulty} onChange={(e) => updateSubject(i, "difficulty", Number(e.target.value))} style={{ ...inputStyle, width: "auto", padding: "10px 8px" }}>
+                    {DIFFICULTY.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+                  </select>
+                  {subjects.length > 1 && (
+                    <button onClick={() => removeSubject(i)} style={{ background: "none", border: "none", color: "#A8453E", cursor: "pointer", padding: 6 }} aria-label="Remove subject">
+                      <TrashIcon size={16} />
+                    </button>
+                  )}
+                </div>
+              ))}
+              <button onClick={addSubject} className="ff-body" style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "1px dashed #3A4A41", color: "#8FA38F", borderRadius: 10, padding: "10px 14px", fontSize: 13, cursor: "pointer", width: "100%", justifyContent: "center" }}>
+                <PlusIcon size={14} /> Add subject
+              </button>
+            </div>
+
+            <div style={{ marginBottom: 22 }}>
+              <label className="ff-body" style={{ fontSize: 13, color: "#8FA38F", display: "block", marginBottom: 8 }}>Other tasks or routines (optional) — class, gym, meals, anything</label>
+              {tasks.map((t) => (
+                <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: "1px solid #243329" }}>
+                  <span className="ff-body" style={{ fontSize: 14 }}>{t.name} {t.time && <span style={{ color: "#8FA38F" }}>· {t.time}</span>}</span>
+                  <button onClick={() => removeTask(t.id)} style={{ background: "none", border: "none", color: "#A8453E", cursor: "pointer" }}><TrashIcon size={14} /></button>
+                </div>
+              ))}
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                <input placeholder="Task name" value={newTaskName} onChange={(e) => setNewTaskName(e.target.value)} style={{ ...inputStyle, flex: 1, padding: "10px 12px" }} />
+                <input type="time" value={newTaskTime} onChange={(e) => setNewTaskTime(e.target.value)} style={{ ...inputStyle, width: 110, padding: "10px 8px" }} />
+                <button onClick={addTask} style={{ background: "#3A4A41", border: "none", color: "#EDE7D9", borderRadius: 10, padding: "0 14px", cursor: "pointer" }}><PlusIcon size={16} /></button>
+              </div>
+            </div>
+
+            <button onClick={handleGenerate} disabled={!canGenerate} className="ff-display" style={{ width: "100%", background: canGenerate ? "#C68A3F" : "#3A4A41", color: canGenerate ? "#16201C" : "#8FA38F", border: "none", borderRadius: 12, padding: "16px", fontSize: 17, fontWeight: 600, cursor: canGenerate ? "pointer" : "not-allowed", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+              Build my timetable <ChevronIcon size={18} />
+            </button>
+          </div>
+        )}
+
+        {stage === "plan" && schedule && (
+          <div className="fade-in">
+            <div style={{ background: "#1D2A24", border: "1px solid #C68A3F44", borderRadius: 14, padding: "18px 20px", marginBottom: 18 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <span className="ff-body" style={{ fontSize: 12, color: "#C68A3F", textTransform: "uppercase", letterSpacing: "0.1em" }}>Today's Focus</span>
+                {streak > 0 && (
+                  <span className="ff-body" style={{ fontSize: 13, color: "#C68A3F", display: "flex", alignItems: "center", gap: 4 }}>
+                    <FlameIcon size={14} /> {streak} day streak
+                  </span>
+                )}
+              </div>
+              {todaysSubjects.length === 0 && tasks.length === 0 && (
+                <span className="ff-body" style={{ fontSize: 14, color: "#5A6E62" }}>Nothing scheduled today.</span>
+              )}
+              {todaysSubjects.map((p, idx) => {
+                const key = `${todayDateKey}::subj::${p.subject}`;
+                const diffMeta = DIFFICULTY.find((d) => d.value === p.difficulty);
+                return (
+                  <div key={idx} onClick={() => toggleDone(key)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", cursor: "pointer" }}>
+                    <div className={`checkbox ${doneMap[key] ? "done" : ""}`}>{doneMap[key] && <CheckIcon size={13} style={{color:"#16201C"}} />}</div>
+                    <span className="ff-body" style={{ fontSize: 14, textDecoration: doneMap[key] ? "line-through" : "none", color: doneMap[key] ? "#5A6E62" : "#EDE7D9", flex: 1 }}>
+                      {p.subject} <span style={{ color: "#8FA38F" }}>· {p.hours}h{p.revision ? " · revision" : ""}</span>
+                    </span>
+                    <span style={{ width: 7, height: 7, borderRadius: "50%", background: diffMeta?.color }} />
+                  </div>
+                );
+              })}
+              {tasks.map((t) => {
+                const key = `${todayDateKey}::task::${t.id}`;
+                return (
+                  <div key={t.id} onClick={() => toggleDone(key)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", cursor: "pointer" }}>
+                    <div className={`checkbox ${doneMap[key] ? "done" : ""}`}>{doneMap[key] && <CheckIcon size={13} style={{color:"#16201C"}} />}</div>
+                    <span className="ff-body" style={{ fontSize: 14, textDecoration: doneMap[key] ? "line-through" : "none", color: doneMap[key] ? "#5A6E62" : "#EDE7D9", flex: 1 }}>{t.name}</span>
+                    {t.time && <span className="ff-body" style={{ fontSize: 12, color: "#8FA38F", display: "flex", alignItems: "center", gap: 3 }}><ClockIcon size={11} /> {t.time}</span>}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div style={{ background: "#1D2A24", border: "1px solid #3A4A41", borderRadius: 14, padding: "18px 20px", marginBottom: 22 }}>
+              <div className="ff-body" style={{ fontSize: 12, color: "#8FA38F", marginBottom: 12, textTransform: "uppercase", letterSpacing: "0.1em" }}>Progress</div>
+              {Object.entries(totalHoursBySubject).map(([name, total]) => {
+                const done = completedHoursBySubject[name] || 0;
+                const pct = Math.min(100, Math.round((done / total) * 100));
+                return (
+                  <div key={name} style={{ marginBottom: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
+                      <span className="ff-body" style={{ fontSize: 13 }}>{name}</span>
+                      <span className="ff-body" style={{ fontSize: 12, color: "#8FA38F" }}>{done}h / {total}h</span>
+                    </div>
+                    <div className="progress-bar"><div className="progress-fill" style={{ width: `${pct}%`, background: "#C68A3F" }} /></div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="ff-body" style={{ fontSize: 11, letterSpacing: "0.12em", color: "#8FA38F", textTransform: "uppercase", marginBottom: 12 }}>Full schedule</div>
+
+            {schedule.map((day) => {
+              const dk = dateForDayNumber(startDate, day.day);
+              const isToday = day.day === currentDayNumber;
+              return (
+                <div key={day.day} className="day-row" style={{ borderBottom: "1px solid #243329", padding: "14px 4px", display: "flex", gap: 14, background: isToday ? "#1D2A2440" : "transparent" }}>
+                  <div className="ff-display" style={{ minWidth: 50, fontSize: 15, color: isToday ? "#C68A3F" : "#EDE7D9", fontWeight: 600 }}>Day {day.day}{isToday ? " •" : ""}</div>
+                  <div style={{ flex: 1 }}>
+                    {day.plan.length === 0 ? (
+                      <span className="ff-body" style={{ fontSize: 13, color: "#5A6E62" }}>Free day</span>
+                    ) : (
+                      day.plan.map((p, idx) => {
+                        const diffMeta = DIFFICULTY.find((d) => d.value === p.difficulty);
+                        const key = `${dk}::subj::${p.subject}`;
+                        return (
+                          <div key={idx} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                            <span style={{ width: 7, height: 7, borderRadius: "50%", background: diffMeta?.color, flexShrink: 0 }} />
+                            <span className="ff-body" style={{ fontSize: 14, textDecoration: doneMap[key] ? "line-through" : "none", color: doneMap[key] ? "#5A6E62" : "#EDE7D9" }}>
+                              {p.subject} <span style={{ color: "#8FA38F" }}>· {p.hours}h{p.revision ? " · revision" : ""}</span>
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            <div style={{ marginTop: 24, textAlign: "center" }}>
+              <span className="ff-body" style={{ fontSize: 13, color: "#5A6E62" }}>Check things off as you go — your streak and progress update automatically.</span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<StudyPlanner />);
+</script>
+</body>
+</html>
